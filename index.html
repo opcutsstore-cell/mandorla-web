@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mandorla 試奏</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 楽器店の試奏台。静かで、すぐ弾きたくなる
+   IDEA: VST3 の Play ページと同じ、楽器を正面から見た指板。鳴っているコースが光る
+   PICTURE: canvas に表板・指板・8 本の弦・サウンドホール。弾くと弦が震え、押さえた位置が光る
+   COLOUR and TYPE: プラグインと同じ焦げ茶 #110d0b〜#261d17、黄土 #d9a851（ピック）、珊瑚 #e27d5c（トレモロ）、象牙 #eee3d1／Jost + Noto Sans JP
+   LAYOUT: 見出し → 指板 → 鍵盤 → 操作。600px 未満は縦一列、広いときは操作を 2 列 */
+:root{color-scheme:dark;--bg:#110d0b;--bg1:#1a1411;--bg2:#261d17;--line:#3b2f27;--ink:#eee3d1;--ink2:#a8937c;--dim:#6b5c4f;--ochre:#d9a851;--ochre2:#a77a2c;--coral:#e27d5c}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Jost,"Noto Sans JP",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.band{padding:clamp(18px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ochre);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{padding-bottom:12px}
+.top h1{margin:0;font:600 clamp(32px,6vw,48px)/1.05 Jost,"Noto Sans JP",sans-serif;text-wrap:balance}
+.top h1 span{font-weight:400;color:var(--ink2)}
+.top p{margin:8px 0 0;color:var(--ink2);max-width:62ch}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.chip{font-size:13px;padding:3px 10px;border:1px solid var(--line);border-radius:99px;color:var(--ink2);white-space:nowrap}
+.chip b{font-weight:500;color:var(--ink)}
+</style>
+<header class="band top"><div class="wrap">
+  <h1>Mandorla <span>試奏</span></h1>
+  <p>物理モデルのマンドリン音源 Mandorla 1.1.2 を、そのままブラウザで鳴らすページです。弦・胴・トレモロ・合奏の計算は VST3 と同じプログラムです。</p>
+  <div class="chips" aria-live="polite">
+    <span class="chip">音源 <b id="cEngine">停止中</b></span>
+    <span class="chip">奏者 <b id="cPlayers">1 人</b></span>
+    <span class="chip">MIDI <b id="cMidi">—</b></span>
+  </div>
+</div></header>
+
+<style>
+.stage{padding-top:0;padding-bottom:0}
+.fig{position:relative;height:clamp(200px,34vw,330px);border-radius:14px;overflow:hidden;background:#3a2a1c}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+.start{position:absolute;inset:0;display:grid;place-items:center;background:rgba(17,13,11,.55);border:0;cursor:pointer;padding:16px}
+.start span{display:inline-block;padding:14px 26px;border-radius:99px;background:var(--ochre);color:#1a1411;font-weight:600;font-size:18px;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+.start small{display:block;margin-top:10px;color:var(--ink);font-size:14px}
+.start[hidden]{display:none}
+.err{color:var(--coral);font-size:14px;margin:8px 0 0}
+.demoRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.demoRow span{font-size:14px;color:var(--ink2)}
+</style>
+<section class="band stage"><div class="wrap">
+  <div class="fig" id="fig">
+    <canvas id="board" aria-label="指板。鳴っているコースが光ります"></canvas>
+    <button class="start" id="start" type="button"><div><span>タップして始める</span><small>音が出ます。音量に気をつけてください</small></div></button>
+  </div>
+  <p class="err" id="err" hidden></p>
+  <div class="demoRow"><button class="btn demo" id="demo" type="button">デモを聴く</button><button class="btn" id="panic" type="button">音を止める</button><span>いま選んでいる楽器と設定で、短い旋律を弾きます</span></div>
+</div></section>
+
+<style>
+.kbBar{display:flex;align-items:center;gap:8px;margin:14px 0 8px}
+.kbBar .lab{flex:1;font-size:14px;color:var(--ink2)}
+.btn{min-height:44px;min-width:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg2);cursor:pointer;font-size:15px}
+.btn:hover{border-color:var(--ochre2)}
+.btn.on{background:var(--ochre);color:#1a1411;border-color:var(--ochre)}
+.btn.demo{background:var(--coral);border-color:var(--coral);color:#1a1411;font-weight:600}
+.kbScroll{overflow-x:auto;overflow-y:hidden;border-radius:10px;background:var(--bg1);scrollbar-color:var(--line) transparent}
+.keys{position:relative;display:flex;height:clamp(150px,22vw,190px);touch-action:none;user-select:none;-webkit-user-select:none}
+.w{flex:none;width:46px;height:100%;border:1px solid #2a201a;border-top:0;border-radius:0 0 7px 7px;background:linear-gradient(#efe6d6,#e2d5bf);position:relative}
+.b{position:absolute;top:0;width:30px;height:60%;border-radius:0 0 6px 6px;background:linear-gradient(#2e241e,#140f0c);border:1px solid #000;z-index:2}
+.w.ring{background:linear-gradient(#efe2c6,#e6cf9c)}.b.ring{background:linear-gradient(#6a4b1c,#3a2a14)}
+.w.down{background:linear-gradient(#e2c58a,var(--ochre))}.b.down{background:linear-gradient(#a77a2c,#6a4b1c)}
+.w.trem{background:linear-gradient(#f0b39c,var(--coral))}.b.trem{background:linear-gradient(#c1654a,#7c3a27)}
+.w i{position:absolute;bottom:6px;left:0;right:0;text-align:center;font-style:normal;font-size:12px;color:#6b5c4f}
+.hint{font-size:13px;color:var(--ink2);margin:8px 0 0}
+</style>
+<section class="band" style="padding-top:0;padding-bottom:0"><div class="wrap">
+  <div class="kbBar">
+    <button class="btn" id="octDown" type="button" aria-label="鍵盤を低いほうへ">◀</button>
+    <span class="lab" id="kbLab">マンドリン G2〜C6</span>
+    <button class="btn" id="pedal" type="button" aria-pressed="false">ペダル</button>
+    <button class="btn" id="octUp" type="button" aria-label="鍵盤を高いほうへ">▶</button>
+  </div>
+  <div class="kbScroll" id="kbScroll"><div class="keys" id="keys"></div></div>
+  <p class="hint">鍵盤の手前（下）を押すほど強く弾きます。「自動」では、押さえ続けるとトレモロになります。音名は Cubase 表記（中央 C = C3）。</p>
+</div></section>
+
+<style>
+.ctl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 28px;align-items:start}
+@media (max-width:600px){.ctl{grid-template-columns:minmax(0,1fr)}}
+.grp h2{margin:0 0 6px;font:500 14px/1.3 Jost,"Noto Sans JP",sans-serif;color:var(--ink2)}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg .btn{flex:1 1 auto}
+.row{display:grid;grid-template-columns:6.5em minmax(0,1fr) 4.2em;align-items:center;gap:10px;min-height:44px}
+.row label{font-size:15px}
+.row output{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink2);white-space:nowrap;font-size:15px}
+.row.off{opacity:.4}
+input[type=range]{width:100%;height:44px;background:transparent;-webkit-appearance:none;appearance:none;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--line)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--line)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:var(--ochre);border:2px solid var(--bg)}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:var(--ochre);border:2px solid var(--bg)}
+</style>
+<section class="band"><div class="wrap ctl">
+  <div class="grp">
+    <h2>楽器</h2>
+    <div class="seg" data-p="inst"><button class="btn" data-v="0" type="button">マンドリン</button><button class="btn" data-v="1" type="button">マンドラ</button><button class="btn" data-v="2" type="button">マンドロンチェロ</button></div>
+  </div>
+  <div class="grp">
+    <h2>胴</h2>
+    <div class="seg" data-p="body"><button class="btn" data-v="0" type="button">ラウンドバック</button><button class="btn" data-v="1" type="button">アーチトップ</button></div>
+  </div>
+  <div class="grp">
+    <h2>奏法</h2>
+    <div class="seg" data-p="mode"><button class="btn" data-v="2" type="button">自動</button><button class="btn" data-v="0" type="button">ピック</button><button class="btn" data-v="1" type="button">トレモロ</button></div>
+  </div>
+  <div class="grp">
+    <h2>トレモロの弾き方</h2>
+    <div class="seg" data-p="tremStyle"><button class="btn" data-v="0" type="button">合奏（Orchestra）</button><button class="btn" data-v="1" type="button">ソロ（Solo）</button></div>
+  </div>
+  <div class="grp">
+    <div class="row" id="rowPlayers"><label for="players">人数</label><input type="range" id="players" min="1" max="12" step="1"><output id="oPlayers"></output></div>
+    <div class="row" id="rowSpread"><label for="spread">ばらつき</label><input type="range" id="spread" min="0" max="1" step="0.01"><output id="oSpread"></output></div>
+    <div class="row"><label for="rate">刻む速さ</label><input type="range" id="rate" min="6" max="16" step="0.5"><output id="oRate"></output></div>
+  </div>
+  <div class="grp">
+    <div class="row"><label for="dyn">弾く強さ</label><input type="range" id="dyn" min="0" max="1" step="0.01"><output id="oDyn"></output></div>
+    <div class="row"><label for="hall">ホール</label><input type="range" id="hall" min="0" max="1" step="0.01"><output id="oHall"></output></div>
+    <div class="row"><label for="volume">音量</label><input type="range" id="volume" min="-18" max="6" step="0.5"><output id="oVolume"></output></div>
+  </div>
+</div></section>
+
+<style>
+.foot{border-top:1px solid var(--line);color:var(--ink2);font-size:14px}
+.foot p{margin:0 0 8px;max-width:75ch}
+.foot b{color:var(--ink);font-weight:500}
+.foot kbd{font:13px Jost,monospace;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--ink)}
+</style>
+<footer class="band foot"><div class="wrap">
+  <p><b>パソコンのキーボード:</b> <kbd>Z</kbd>〜<kbd>M</kbd> の段と <kbd>Q</kbd>〜<kbd>I</kbd> の段が鍵盤です（黒鍵はその上の段）。<kbd>←</kbd><kbd>→</kbd> でオクターブを変えます。<b>MIDI キーボード:</b> 対応するブラウザ（パソコンの Chrome・Edge など）では、つないだ鍵盤でそのまま弾けます。</p>
+  <p><b>VST3 版との違い:</b> ブラウザでは処理を 256 サンプルずつまとめるので、音が出るまで約 5 ms 長くかかります。ホールの残響はブラウザの畳み込み（ConvolverNode）で鳴らしています。LEARN と詳細設定はありません（MIDI キーボードからのキースイッチは効きます）。</p>
+  <p>Mandorla 1.1.2 © 2026 あにもふ（Animofu）。GPLv3。このページの音源は、ソース一式（<a href="Mandorla-Web-1.1.2-source.zip">Web版のソースをダウンロード</a>）の Web フォルダから作っています。wasi-libc（MIT ほか）と libc++（Apache-2.0 WITH LLVM-exception）を含みます。</p>
+</div></footer>
+
+<script src="mandorla-wasm.js"></script>
+<script>
+{
+const P = { inst: 0, body: 1, mode: 2, sync: 3, rate: 5, hall: 9, volume: 10, fallbackBpm: 22, tremStyle: 23, minRate: 24, dyn: 28, players: 32, spread: 33 };
+const INST = [
+  { name: 'マンドリン', lo: 55, hi: 96, open: [55, 62, 69, 76], frets: 20 },
+  { name: 'マンドラ', lo: 43, hi: 81, open: [43, 50, 57, 64], frets: 17 },
+  { name: 'マンドロンチェロ', lo: 36, hi: 74, open: [36, 43, 50, 57], frets: 17 }
+];
+const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+const noteName = (n) => NAMES[n % 12] + (Math.floor(n / 12) - 2);
+const BPM = 108;
+const $ = (id) => document.getElementById(id);
+
+// 設定（この端末だけに覚える）
+const S = { inst: 0, body: 0, mode: 2, tremStyle: 0, players: 4, spread: 0.5, rate: 12, dyn: 0.75, hall: 0.3, volume: 3 };
+try { Object.assign(S, JSON.parse(localStorage.getItem('mandorla-try') || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('mandorla-try', JSON.stringify(S)); } catch (e) {} };
+
+let ctx = null, synth = null, master = null, hallNode = null, asm = false, bytes = null;
+const vis = { note: [-1, -1, -1, -1], fret: [0, 0, 0, 0], trem: [0, 0, 0, 0], hits: [0, 0, 0, 0], amp: [0, 0, 0, 0] };
+
+function allParams() {
+  return [[P.inst, S.inst], [P.body, S.body], [P.mode, S.mode], [P.tremStyle, S.tremStyle], [P.players, S.players],
+    [P.spread, S.spread], [P.sync, 0], [P.rate, S.rate], [P.minRate, 4], [P.dyn, S.dyn], [P.hall, S.hall],
+    [P.volume, S.volume], [P.fallbackBpm, BPM]];
+}
+function setP(name, v) { S[name] = v; save(); if (synth) synth.port.postMessage({ t: 'p', id: P[name], v }); }
+function midi(b0, b1, b2) { if (synth) synth.port.postMessage({ t: 'm', b0, b1, b2 }); }
+
+// ---- 鍵盤 ----
+const keysEl = $('keys'), scroller = $('kbScroll');
+const keyEls = new Map();
+function buildKeys() {
+  const I = INST[S.inst];
+  keysEl.innerHTML = ''; keyEls.clear();
+  let x = 0;
+  for (let n = I.lo; n <= I.hi; n++) {
+    const black = [1, 3, 6, 8, 10].includes(n % 12);
+    const el = document.createElement('div');
+    el.dataset.n = n;
+    if (black) { el.className = 'b'; el.style.left = (x - 15) + 'px'; }
+    else {
+      el.className = 'w'; x += 46;
+      if (n % 12 === 0 || n === I.lo) { const t = document.createElement('i'); t.textContent = noteName(n); el.appendChild(t); }
+    }
+    keysEl.appendChild(el); keyEls.set(n, el);
+  }
+  keysEl.style.width = x + 'px';
+  $('kbLab').textContent = `${I.name} ${noteName(I.lo)}〜${noteName(I.hi)}`;
+  requestAnimationFrame(() => {
+    const mid = keyEls.get(I.open[1] + 5);
+    if (mid) scroller.scrollLeft = mid.offsetLeft - scroller.clientWidth / 2 + 23;
+  });
+}
+$('octDown').onclick = () => scroller.scrollBy({ left: -46 * 7, behavior: 'smooth' });
+$('octUp').onclick = () => scroller.scrollBy({ left: 46 * 7, behavior: 'smooth' });
+
+const held = new Map(); // pointerId → note
+function keyAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  return el && el.closest && el.closest('#keys [data-n]');
+}
+function press(id, el, y) {
+  const n = +el.dataset.n, r = el.getBoundingClientRect();
+  const f = Math.min(1, Math.max(0, (y - r.top) / r.height));
+  const vel = Math.round(40 + 87 * f);
+  held.set(id, n); el.classList.add('down');
+  midi(0x90, n, vel);
+}
+function release(id) {
+  const n = held.get(id);
+  if (n === undefined) return;
+  held.delete(id);
+  if (![...held.values()].includes(n)) { midi(0x80, n, 0); keyEls.get(n)?.classList.remove('down'); }
+}
+keysEl.addEventListener('pointerdown', (e) => {
+  const el = keyAt(e.clientX, e.clientY);
+  if (!el) return;
+  e.preventDefault();
+  if (!ctx) { start(); return; }
+  press(e.pointerId, el, e.clientY);
+});
+keysEl.addEventListener('pointermove', (e) => {
+  if (!held.has(e.pointerId)) return;
+  const el = keyAt(e.clientX, e.clientY);
+  if (el && +el.dataset.n !== held.get(e.pointerId)) { release(e.pointerId); press(e.pointerId, el, e.clientY); }
+});
+for (const t of ['pointerup', 'pointercancel', 'pointerleave']) keysEl.addEventListener(t, (e) => release(e.pointerId));
+
+// パソコンのキーボード
+const LOWER = ['KeyZ', 'KeyS', 'KeyX', 'KeyD', 'KeyC', 'KeyV', 'KeyG', 'KeyB', 'KeyH', 'KeyN', 'KeyJ', 'KeyM', 'Comma', 'KeyL', 'Period'];
+const UPPER = ['KeyQ', 'Digit2', 'KeyW', 'Digit3', 'KeyE', 'KeyR', 'Digit5', 'KeyT', 'Digit6', 'KeyY', 'Digit7', 'KeyU', 'KeyI', 'Digit9', 'KeyO', 'Digit0', 'KeyP'];
+let oct = 0;
+const kbBase = () => { const lo = INST[S.inst].lo; return (lo % 12 > 5 ? lo - lo % 12 + 12 : lo - lo % 12) + 12 * oct; };
+document.addEventListener('keydown', (e) => {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input')) return;
+  if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') { oct = Math.max(-2, Math.min(2, oct + (e.code === 'ArrowLeft' ? -1 : 1))); e.preventDefault(); return; }
+  let i = LOWER.indexOf(e.code), n = -1;
+  if (i >= 0) n = kbBase() + i; else if ((i = UPPER.indexOf(e.code)) >= 0) n = kbBase() + 12 + i;
+  if (n < 0) return;
+  e.preventDefault();
+  if (!ctx) { start(); return; }
+  const id = 'k' + e.code;
+  if (held.has(id)) return;
+  held.set(id, n); keyEls.get(n)?.classList.add('down');
+  midi(0x90, n, 100);
+});
+document.addEventListener('keyup', (e) => release('k' + e.code));
+window.addEventListener('blur', () => { for (const id of [...held.keys()]) release(id); });
+
+// ---- 操作 ----
+function syncUI() {
+  for (const seg of document.querySelectorAll('.seg')) {
+    const v = S[seg.dataset.p];
+    for (const b of seg.children) { const on = +b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+  }
+  const fmt = { players: (v) => v + ' 人', spread: (v) => Math.round(v * 100) + '%', rate: (v) => v + ' 回/秒', dyn: (v) => Math.round(v * 100) + '%', hall: (v) => Math.round(v * 100) + '%', volume: (v) => (v > 0 ? '+' : '') + v + ' dB' };
+  for (const k of Object.keys(fmt)) { $(k).value = S[k]; $('o' + k[0].toUpperCase() + k.slice(1)).textContent = fmt[k](+S[k]); }
+  const solo = S.tremStyle === 1;
+  $('rowPlayers').classList.toggle('off', solo); $('rowSpread').classList.toggle('off', solo);
+  $('players').disabled = solo; $('spread').disabled = solo;
+}
+for (const seg of document.querySelectorAll('.seg')) {
+  seg.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const name = seg.dataset.p, v = +b.dataset.v;
+    if (name === 'inst' && v !== S.inst) { panic(); setP('inst', v); oct = 0; buildKeys(); }
+    else setP(name, v);
+    syncUI();
+  });
+}
+for (const k of ['players', 'spread', 'rate', 'dyn', 'hall', 'volume']) $(k).addEventListener('input', (e) => { setP(k, +e.target.value); syncUI(); });
+
+let pedal = false;
+$('pedal').onclick = () => { pedal = !pedal; $('pedal').classList.toggle('on', pedal); $('pedal').setAttribute('aria-pressed', pedal); if (!ctx) start(); midi(0xb0, 64, pedal ? 127 : 0); };
+function panic() {
+  if (synth) synth.port.postMessage({ t: 'clear' });
+  for (const id of [...held.keys()]) release(id);
+  pedal = false; $('pedal').classList.remove('on'); $('pedal').setAttribute('aria-pressed', false);
+  demoOff();
+}
+$('panic').onclick = panic;
+
+// ---- デモ（自作の短い旋律。D 長調、BPM 108）----
+const MEL = [[0, .5, 69], [.5, .5, 74], [1, .5, 78], [1.5, .5, 76], [2, 2, 74], [4, 1, 73], [5, .5, 71], [5.5, .5, 73], [6, 2, 76],
+  [8, .5, 81], [8.5, .5, 79], [9, .5, 78], [9.5, .5, 76], [10, 1, 74], [11, 1, 71], [12, 1.5, 73], [13.5, .5, 74], [14, 2, 76],
+  [16, .5, 78], [16.5, .5, 76], [17, .5, 74], [17.5, .5, 73], [18, 1, 71], [19, 1, 69], [20, 4, 62], [20, 4, 69], [20, 4, 74], [20, 4, 78]];
+let demoTimer = 0;
+function demoOff() { clearTimeout(demoTimer); demoTimer = 0; $('demo').textContent = 'デモを聴く'; }
+$('demo').onclick = async () => {
+  if (demoTimer) { panic(); return; }
+  if (!ctx) await start();
+  if (!synth) return;
+  const sr = ctx.sampleRate, spb = 60 / BPM * sr, shift = [0, -12, -24][S.inst];
+  const ev = [];
+  for (const [b, d, n0] of MEL) {
+    const n = n0 + shift, on = Math.round(b * spb), off = Math.round((b + d * (d > .5 ? .97 : .9)) * spb);
+    ev.push([on, 0x90, n, 96, off], [off, 0x80, n, 0, -1]);
+  }
+  synth.port.postMessage({ t: 'seq', ev });
+  $('demo').textContent = 'デモを止める';
+  demoTimer = setTimeout(demoOff, (24 * 60 / BPM + 1) * 1000);
+};
+
+// ---- 音を出す ----
+function b64(s) { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+function showErr(t) { const e = $('err'); e.textContent = t; e.hidden = false; }
+let starting = null;
+function start() {
+  if (starting) return starting;
+  starting = (async () => {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC({ latencyHint: 'interactive' });
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+      const resumed = ctx.resume();
+      $('start').hidden = true;
+      $('cEngine').textContent = '読み込み中';
+      if (!ctx.audioWorklet) throw new Error('このブラウザは AudioWorklet に対応していません');
+      await ctx.audioWorklet.addModule('worklet.js');
+      bytes = b64(globalThis.MANDORLA_WASM || '');
+      try { await WebAssembly.compile(bytes); } catch (e) { asm = true; }
+      if (asm) await ctx.audioWorklet.addModule('mandorla-asm.js');
+      build();
+      await resumed;
+      initMidi();
+    } catch (e) {
+      showErr('音を出せませんでした: ' + ((e && e.message) || e));
+      $('cEngine').textContent = '使えません';
+    }
+  })();
+  return starting;
+}
+function build() {
+  synth = new AudioWorkletNode(ctx, 'mandorla-synth', { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1],
+    processorOptions: { wasm: asm ? null : bytes.buffer.slice(0), asm, params: allParams(), room: 2.2 } });
+  master = new AudioWorkletNode(ctx, 'mandorla-master', { numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit' });
+  hallNode = new ConvolverNode(ctx, { disableNormalization: true });
+  synth.connect(master, 0, 0); synth.connect(hallNode, 1, 0); hallNode.connect(master, 0, 1); master.connect(ctx.destination);
+  synth.port.onmessage = async (e) => {
+    const d = e.data;
+    if (d.t === 'v') { Object.assign(vis, { note: d.note, fret: d.fret, trem: d.trem }); onHits(d.hits); markKeys(); $('cPlayers').textContent = d.players + ' 人'; }
+    else if (d.t === 'hall') {
+      const buf = ctx.createBuffer(2, d.L.length, ctx.sampleRate);
+      buf.copyToChannel(d.L, 0); buf.copyToChannel(d.R, 1);
+      hallNode.normalize = false; hallNode.buffer = buf;
+    } else if (d.t === 'ready') $('cEngine').textContent = d.asm ? 'JavaScript（予備）' : 'WebAssembly';
+    else if (d.t === 'fail' && !asm) {
+      // WebAssembly が使えなかった: JavaScript 版で作り直す
+      synth.disconnect(); master.disconnect(); hallNode.disconnect();
+      asm = true;
+      await ctx.audioWorklet.addModule('mandorla-asm.js');
+      build();
+    } else if (d.t === 'fail') { showErr('音源を起動できませんでした: ' + d.err); $('cEngine').textContent = '使えません'; }
+  };
+  window.mandorla = { ctx, synth, master };
+}
+$('start').onclick = () => start();
+
+// MIDI キーボード
+async function initMidi() {
+  if (!navigator.requestMIDIAccess) { $('cMidi').textContent = 'このブラウザでは不可'; return; }
+  try {
+    const acc = await navigator.requestMIDIAccess();
+    const hook = () => {
+      let k = 0;
+      for (const inp of acc.inputs.values()) { k++; inp.onmidimessage = (m) => { const [s, a, b] = m.data; const ty = s & 0xf0; if (ty === 0x80 || ty === 0x90 || ty === 0xb0) midi(ty, a, b || 0); }; }
+      $('cMidi').textContent = k ? k + ' 台つながっています' : '未接続';
+    };
+    hook(); acc.onstatechange = hook;
+  } catch (e) { $('cMidi').textContent = '使えません'; }
+}
+
+// ---- 指板の絵 ----
+const cv = $('board'), g2 = cv.getContext('2d');
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let lastHits = [0, 0, 0, 0];
+let marked = [];
+function markKeys() {
+  for (const el of marked) el.classList.remove('ring', 'trem');
+  marked = [];
+  for (let c = 0; c < 4; c++) {
+    const el = vis.note[c] >= 0 && keyEls.get(vis.note[c]);
+    if (el) { el.classList.add(vis.trem[c] ? 'trem' : 'ring'); marked.push(el); }
+  }
+}
+function onHits(h) { for (let c = 0; c < 4; c++) { if (h[c] !== lastHits[c]) vis.amp[c] = 1; } lastHits = h; }
+let grain = null;
+function draw(t) {
+  const dpr = Math.min(2, devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); grain = null; }
+  const g = g2; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const I = INST[S.inst];
+  // 表板（スプルース）
+  if (!grain) {
+    grain = document.createElement('canvas'); grain.width = cv.width; grain.height = cv.height;
+    const q = grain.getContext('2d'); q.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const bg = q.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#c99a50'); bg.addColorStop(.5, '#dcb26a'); bg.addColorStop(1, '#b9873f');
+    q.fillStyle = bg; q.fillRect(0, 0, W, H);
+    let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let y = 0; y < H; y += 2 + rnd() * 4) { q.strokeStyle = `rgba(110,70,30,${0.05 + rnd() * 0.12})`; q.lineWidth = 0.6 + rnd(); q.beginPath(); q.moveTo(0, y); q.lineTo(W, y + (rnd() - .5) * 3); q.stroke(); }
+  }
+  g.drawImage(grain, 0, 0, W, H);
+  const x0 = Math.max(46, W * 0.07), xb = W - Math.max(26, W * 0.05), S_ = xb - x0;
+  const fx = (n) => x0 + S_ * (1 - Math.pow(2, -n / 12));
+  const xEnd = fx(I.frets + .4);
+  const cy = H / 2, bh = Math.min(H * 0.66, 200), top = cy - bh / 2;
+  // サウンドホールとロゼッタ
+  const hx = xEnd + (xb - xEnd) * 0.4, hr = Math.min(bh * 0.5, (xb - xEnd) * 0.3);
+  for (const [r, c] of [[hr * 1.32, '#8a5a26'], [hr * 1.24, '#efe2c4'], [hr * 1.17, '#2a1a12'], [hr * 1.1, '#d9a851']]) { g.fillStyle = c; g.beginPath(); g.arc(hx, cy, r, 0, 7); g.fill(); }
+  g.fillStyle = '#120b07'; g.beginPath(); g.arc(hx, cy, hr, 0, 7); g.fill();
+  // 指板・フレット・ポジションマーク
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(x0 - 4, top + 6, xEnd - x0 + 8, bh);
+  g.fillStyle = '#2a1a12'; g.fillRect(x0 - 6, top, xEnd - x0 + 6, bh);
+  g.fillStyle = '#efe2c4'; g.fillRect(x0 - 8, top, 4, bh);
+  for (let n = 1; n <= I.frets; n++) { g.fillStyle = '#b8b0a2'; g.fillRect(fx(n) - 1, top, 2, bh); }
+  g.fillStyle = '#e9dcc2';
+  for (const n of [5, 7, 10, 12, 15, 17]) if (n <= I.frets) { const x = (fx(n - 1) + fx(n)) / 2, d = n === 12 ? [-bh * .2, bh * .2] : [0]; for (const o of d) { g.beginPath(); g.arc(x, cy + o, Math.min(4, bh * .03), 0, 7); g.fill(); } }
+  // ブリッジ
+  g.fillStyle = '#1c120c'; g.fillRect(xb - 6, top - 4, 9, bh + 8);
+  // 弦（上が低いコース）。鳴っているコースは震えて光る
+  const ys = [0, 1, 2, 3].map((c) => top + bh * (0.15 + 0.7 * c / 3));
+  g.font = '500 12px Jost, sans-serif'; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (let c = 0; c < 4; c++) {
+    const vc = c, y = ys[c], note = vis.note[vc], on = note >= 0, trem = vis.trem[vc];
+    if (!on) vis.amp[vc] *= 0.85; else vis.amp[vc] *= trem ? 0.97 : 0.93;
+    if (on && trem) vis.amp[vc] = Math.max(vis.amp[vc], 0.55);
+    const a = still ? 0 : vis.amp[vc];
+    const col = trem ? '#e27d5c' : '#d9a851';
+    const fr = on ? vis.fret[vc] : 0, xs = on && fr > 0 ? fx(fr) : x0;
+    g.fillStyle = '#eee3d1'; g.fillText(noteName(I.open[c]), x0 - 14, y);
+    for (const k of [-1.6, 1.6]) {
+      g.strokeStyle = on ? col : (c < 2 ? '#c9a77a' : '#ddd5c6'); g.lineWidth = (on ? 1.6 : 1) * (c < 2 ? 1.5 : 1.1);
+      if (on) { g.shadowColor = col; g.shadowBlur = 8; }
+      g.beginPath(); g.moveTo(x0 - 4, y + k); g.lineTo(xs, y + k);
+      const L = xb - xs, amp = a * Math.min(6, bh * 0.05), ph = t / 1000 * (trem ? 41 : 23) + c;
+      for (let i = 1; i <= 40; i++) { const u = i / 40; g.lineTo(xs + L * u, y + k + amp * Math.sin(Math.PI * u) * Math.sin(ph + k)); }
+      g.stroke(); g.shadowBlur = 0;
+    }
+    if (on) {
+      const dx = fr > 0 ? (fx(fr - 1) + fx(fr)) / 2 : x0 - 2;
+      g.fillStyle = col; g.shadowColor = col; g.shadowBlur = 14; g.beginPath(); g.arc(dx, y, 7, 0, 7); g.fill(); g.shadowBlur = 0;
+      const lab = noteName(note); g.font = '600 12px Jost, sans-serif'; const tw = g.measureText(lab).width + 12;
+      g.fillStyle = 'rgba(17,13,11,.85)'; g.fillRect(dx + 10, y - 19, tw, 17); g.fillStyle = '#eee3d1'; g.textAlign = 'left'; g.fillText(lab, dx + 16, y - 10); g.textAlign = 'right'; g.font = '500 12px Jost, sans-serif';
+    }
+  }
+  requestAnimationFrame(draw);
+}
+
+syncUI(); buildKeys(); requestAnimationFrame(draw);
+$('cPlayers').textContent = (S.tremStyle === 0 ? S.players : 1) + ' 人';
+addEventListener('resize', () => { grain = null; });
+}
+</script>
+</body>
+</html>
